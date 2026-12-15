@@ -4,6 +4,16 @@ const { adminMiddleware, superAdminMiddleware } = require("../middleware/auth");
 
 const router = express.Router();
 
+// Proprietário do sistema: o único que pode criar/remover outros Super Admins.
+// Pode ser trocado definindo OWNER_EMAIL nas variáveis de ambiente.
+const OWNER_EMAIL = (process.env.OWNER_EMAIL || "admin@ceep.com").toLowerCase();
+
+// Confere no banco (e não só no token) se quem fez a requisição é o proprietário
+async function solicitanteEhDono(req) {
+  const eu = await Usuario.findById(req.user.id);
+  return !!eu && eu.role === "super_admin" && eu.email.toLowerCase() === OWNER_EMAIL;
+}
+
 router.get("/stats", adminMiddleware, async (req, res) => {
   const tccs = await Tcc.find();
   const usuarios = await Usuario.find();
@@ -30,7 +40,7 @@ router.get("/usuarios", adminMiddleware, async (req, res) => {
   res.json(usuarios);
 });
 
-// ── Buscar um usuário pelo ID (para visualização de perfil pelo admin) ──
+// Buscar um usuário pelo ID (visualização de perfil pelo admin)
 router.get("/usuarios/:id", adminMiddleware, async (req, res) => {
   const usuario = await Usuario.findById(req.params.id).select("-senha_hash");
   if (!usuario) return res.status(404).json({ error: "Usuário não encontrado." });
@@ -38,18 +48,40 @@ router.get("/usuarios/:id", adminMiddleware, async (req, res) => {
 });
 
 router.put("/usuarios/:id/role", superAdminMiddleware, async (req, res) => {
-  const { role } = req.body;
-  if (!["admin", "user"].includes(role))
-    return res.status(400).json({ error: "Role inválido." });
+  try {
+    const { role } = req.body;
+    if (!["admin", "user", "super_admin"].includes(role))
+      return res.status(400).json({ error: "Role inválido." });
 
-  const alvo = await Usuario.findById(req.params.id);
-  if (!alvo) return res.status(404).json({ error: "Usuário não encontrado." });
-  if (alvo.role === "super_admin")
-    return res.status(403).json({ error: "Não é possível alterar o Super Admin." });
+    const alvo = await Usuario.findById(req.params.id);
+    if (!alvo) return res.status(404).json({ error: "Usuário não encontrado." });
 
-  alvo.role = role;
-  await alvo.save();
-  res.json({ message: "Role atualizado." });
+    // O proprietário nunca pode ser alterado por ninguém
+    if (alvo.email.toLowerCase() === OWNER_EMAIL)
+      return res.status(403).json({ error: "Não é possível alterar o proprietário do sistema." });
+
+    // Promover a Super Admin ou rebaixar um Super Admin: só o proprietário
+    const mexeEmSuperAdmin = role === "super_admin" || alvo.role === "super_admin";
+    if (mexeEmSuperAdmin && !(await solicitanteEhDono(req)))
+      return res.status(403).json({
+        error: "Somente o proprietário do sistema pode promover ou rebaixar Super Admins.",
+      });
+
+    // Só um Admin pode virar Super Admin (nada de pular de usuário comum direto)
+    if (role === "super_admin" && alvo.role !== "admin")
+      return res.status(400).json({ error: "Promova o usuário a Admin antes de torná-lo Super Admin." });
+
+    // Um Super Admin rebaixado volta para Admin (não direto para usuário comum)
+    if (alvo.role === "super_admin" && role !== "admin")
+      return res.status(400).json({ error: "Um Super Admin só pode ser rebaixado para Admin." });
+
+    alvo.role = role;
+    await alvo.save();
+    res.json({ message: "Role atualizado." });
+  } catch (err) {
+    console.error("Erro ao alterar role:", err);
+    res.status(500).json({ error: "Erro interno ao alterar o nível de acesso." });
+  }
 });
 
 router.put("/usuarios/:id/nome", adminMiddleware, async (req, res) => {
@@ -64,7 +96,7 @@ router.delete("/usuarios/:id", superAdminMiddleware, async (req, res) => {
   const alvo = await Usuario.findById(req.params.id);
   if (!alvo) return res.status(404).json({ error: "Usuário não encontrado." });
   if (alvo.role === "super_admin")
-    return res.status(403).json({ error: "Não é possível remover o Super Admin." });
+    return res.status(403).json({ error: "Não é possível remover um Super Admin." });
   if (req.params.id === req.user.id)
     return res.status(403).json({ error: "Você não pode se deletar." });
 
