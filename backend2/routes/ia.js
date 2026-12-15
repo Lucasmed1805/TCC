@@ -1,13 +1,47 @@
 const express = require("express");
 const { Tcc } = require("../database/models");
+const { authMiddleware } = require("../middleware/auth");
 
 const router = express.Router();
 
-router.post("/recomendar", async (req, res) => {
+// ── Limite de uso: no máximo 8 perguntas por minuto por usuário ──
+const LIMITE = 8;
+const JANELA_MS = 60 * 1000;
+const acessos = new Map();
+
+function limitarUso(req, res, next) {
+  const agora = Date.now();
+  const chave = String(req.user.id);
+  const recentes = (acessos.get(chave) || []).filter((t) => agora - t < JANELA_MS);
+
+  if (recentes.length >= LIMITE) {
+    return res.status(429).json({ error: "Muitas perguntas seguidas. Aguarde um minuto e tente de novo." });
+  }
+
+  recentes.push(agora);
+  acessos.set(chave, recentes);
+  next();
+}
+
+// Limpa a memória de tempos em tempos
+setInterval(() => {
+  const agora = Date.now();
+  for (const [chave, tempos] of acessos) {
+    const recentes = tempos.filter((t) => agora - t < JANELA_MS);
+    if (recentes.length === 0) acessos.delete(chave);
+    else acessos.set(chave, recentes);
+  }
+}, 5 * 60 * 1000).unref();
+
+router.post("/recomendar", authMiddleware, limitarUso, async (req, res) => {
   const { ideia } = req.body;
 
-  if (!ideia || ideia.trim().length < 5) {
+  if (typeof ideia !== "string" || ideia.trim().length < 5) {
     return res.status(400).json({ error: "Digite uma pergunta ou ideia." });
+  }
+
+  if (ideia.length > 500) {
+    return res.status(400).json({ error: "A pergunta é muito longa. Use no máximo 500 caracteres." });
   }
 
   if (!process.env.GEMINI_API_KEY) {
@@ -44,10 +78,6 @@ Pergunta/mensagem do usuário:
 
 Responda em português, de forma clara, amigável e útil. Se for uma recomendação de TCC, informe o número entre colchetes [N] de cada recomendado. Se for uma pergunta geral, apenas responda diretamente sem mencionar o acervo.`;
 
-    // Usamos "gemini-flash-lite-latest" (versão mais leve do Flash).
-    // Costuma ter menos fila/sobrecarga que o "gemini-flash-latest" padrão,
-    // além de ser mais rápido e mais barato — bom encaixe para esse caso de uso
-    // (recomendação curta de TCCs), que não exige o modelo mais robusto.
     const response = await fetchComRetry(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${process.env.GEMINI_API_KEY}`,
       {
@@ -66,7 +96,6 @@ Responda em português, de forma clara, amigável e útil. Se for uma recomenda�
       console.error("Erro Gemini status:", response.status);
       console.error("Erro Gemini body:", JSON.stringify(data));
 
-      // Mensagens de erro mais específicas
       if (response.status === 400) return res.status(500).json({ error: "Requisição inválida para a IA." });
       if (response.status === 403) return res.status(500).json({ error: "Chave da IA inválida ou sem permissão." });
       if (response.status === 404) return res.status(500).json({ error: "Modelo de IA indisponível. Contate o administrador." });
@@ -78,10 +107,11 @@ Responda em português, de forma clara, amigável e útil. Se for uma recomenda�
 
     const texto = data.candidates?.[0]?.content?.parts?.[0]?.text || "Não foi possível gerar uma resposta.";
 
-    const indices = [...texto.matchAll(/\[(\d+)\]/g)].map(m => parseInt(m[1]) - 1);
+    const indices = [...texto.matchAll(/\[(\d+)\]/g)].map((m) => parseInt(m[1]) - 1);
+    const vistos = new Set();
     const recomendados = indices
-      .filter(i => i >= 0 && i < tccs.length)
-      .map(i => ({
+      .filter((i) => i >= 0 && i < tccs.length && !vistos.has(i) && vistos.add(i))
+      .map((i) => ({
         _id: tccs[i]._id,
         titulo: tccs[i].titulo,
         autor: tccs[i].autor,
@@ -97,8 +127,7 @@ Responda em português, de forma clara, amigável e útil. Se for uma recomenda�
   }
 });
 
-// Faz até 2 tentativas extras (3 no total) quando o Gemini responde 503
-// (sobrecarga temporária do modelo). Espera um pouco entre tentativas.
+// Até 3 tentativas quando o Gemini responde 503 (sobrecarga temporária)
 async function fetchComRetry(url, options, tentativas = 3, esperaMs = 1200) {
   let ultimaResposta;
 

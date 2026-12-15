@@ -1,18 +1,36 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Mail, Lock, Eye, EyeOff, BookOpen, GraduationCap } from "lucide-react";
 import { motion } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/AuthContext";
 
+const API = import.meta.env.VITE_API_URL || "http://localhost:8080";
+
 const Login = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [stats, setStats] = useState<{ tccs: number; downloads: number } | null>(null);
   const { toast } = useToast();
   const { login } = useAuth();
   const navigate = useNavigate();
+
+  // Números reais do acervo (a lista de TCCs é pública)
+  useEffect(() => {
+    fetch(`${API}/api/tccs`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setStats({
+            tccs: data.length,
+            downloads: data.reduce((a: number, t: any) => a + (t.downloads || 0), 0),
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,6 +44,12 @@ const Login = () => {
     }
     setLoading(false);
   };
+
+  const numeros = [
+    { label: "TCCs disponíveis", value: stats ? String(stats.tccs) : "—" },
+    { label: "Cursos", value: "2" },
+    { label: "Downloads", value: stats ? String(stats.downloads) : "—" },
+  ];
 
   return (
     <div className="min-h-screen flex" style={{ background: "#060e1f" }}>
@@ -54,41 +78,34 @@ const Login = () => {
         {/* Conteúdo central */}
         <div className="relative z-10 space-y-6">
 
-          {/* Selo */}
-          <div className="flex w-fit items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold"
+          {/* Logo da instituição */}
+          <div className="bg-white rounded-2xl px-6 py-4 inline-block"
+            style={{ boxShadow: "0 8px 32px rgba(0,0,0,0.3)" }}>
+            <img
+              src="/ceep-logo.jpg"
+              alt="CEEP Profª Lourdinha Guerra RN"
+              className="h-16 w-auto object-contain"
+            />
+          </div>
+
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold"
             style={{ background: "rgba(245,166,35,0.12)", border: "1px solid rgba(245,166,35,0.3)", color: "#f5a623" }}>
             <GraduationCap style={{ height: 12, width: 12 }} />
             Biblioteca Digital CEEP
           </div>
 
-          {/* Título à esquerda + logo da instituição à direita */}
-          <div className="flex flex-wrap items-center justify-between gap-6">
-            <h1 className="text-4xl font-extrabold text-white leading-tight">
-              Seu Repositório<br />
-              <span style={{ color: "#3b82f6" }}>Digital de TCCs</span><br />
-              <span style={{ color: "#f5a623" }}>e Apostilas</span>
-            </h1>
-
-            <div className="bg-white rounded-3xl p-4 shrink-0 mr-10"
-              style={{ boxShadow: "0 8px 32px rgba(0,0,0,0.3)" }}>
-              <img
-                src="/logo.png"
-                alt="CEEP Profª Lourdinha Guerra RN"
-                className="h-36 w-auto object-contain"
-              />
-            </div>
-          </div>
+          <h1 className="text-4xl font-extrabold text-white leading-tight">
+            Seu Repositório<br />
+            <span style={{ color: "#3b82f6" }}>Digital de TCCs</span><br />
+            <span style={{ color: "#f5a623" }}>e Apostilas</span>
+          </h1>
 
           <p className="text-sm leading-relaxed" style={{ color: "rgba(255,255,255,0.5)" }}>
             Acesse, guarde e compartilhe trabalhos acadêmicos de forma rápida e organizada.
           </p>
 
           <div className="flex gap-6 pt-2">
-            {[
-              { label: "TCCs disponíveis", value: "100+" },
-              { label: "Cursos", value: "2" },
-              { label: "Alunos", value: "500+" },
-            ].map(({ label, value }) => (
+            {numeros.map(({ label, value }) => (
               <div key={label}>
                 <p className="text-xl font-extrabold text-white">{value}</p>
                 <p className="text-xs" style={{ color: "rgba(255,255,255,0.4)" }}>{label}</p>
@@ -99,7 +116,7 @@ const Login = () => {
 
         <div className="relative z-10">
           <p className="text-xs" style={{ color: "rgba(255,255,255,0.25)" }}>
-            © 2026 TCC Digital · CEEP Profª Lourdinha Guerra
+            © {new Date().getFullYear()} TCC Digital · CEEP Profª Lourdinha Guerra
           </p>
         </div>
       </div>
@@ -117,7 +134,7 @@ const Login = () => {
           {/* Logo mobile */}
           <div className="flex lg:hidden flex-col items-center gap-4 mb-8">
             <div className="bg-white rounded-2xl px-5 py-3">
-              <img src="/logo.png" alt="CEEP" className="h-12 w-auto object-contain" />
+              <img src="/ceep-logo.jpg" alt="CEEP" className="h-12 w-auto object-contain" />
             </div>
             <div className="flex items-center gap-3">
               <div className="h-9 w-9 rounded-xl flex items-center justify-center"

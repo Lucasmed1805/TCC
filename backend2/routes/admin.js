@@ -85,11 +85,31 @@ router.put("/usuarios/:id/role", superAdminMiddleware, async (req, res) => {
 });
 
 router.put("/usuarios/:id/nome", adminMiddleware, async (req, res) => {
-  const { nome } = req.body;
-  if (!nome) return res.status(400).json({ error: "Nome obrigatório." });
+  try {
+    const nome = (req.body.nome || "").trim();
+    if (!nome) return res.status(400).json({ error: "Nome obrigatório." });
 
-  await Usuario.findByIdAndUpdate(req.params.id, { nome });
-  res.json({ message: "Nome atualizado." });
+    const alvo = await Usuario.findById(req.params.id);
+    if (!alvo) return res.status(404).json({ error: "Usuário não encontrado." });
+
+    const ehEu = String(req.params.id) === String(req.user.id);
+
+    // Qualquer admin pode mudar o próprio nome. Mudar o nome de OUTRA pessoa
+    // é só para Super Admin, e o proprietário nunca pode ser alterado por outros.
+    if (!ehEu) {
+      if (req.user.role !== "super_admin")
+        return res.status(403).json({ error: "Somente Super Admins podem alterar o nome de outros usuários." });
+      if (alvo.email.toLowerCase() === OWNER_EMAIL)
+        return res.status(403).json({ error: "Não é possível alterar o proprietário do sistema." });
+    }
+
+    alvo.nome = nome;
+    await alvo.save();
+    res.json({ message: "Nome atualizado." });
+  } catch (err) {
+    console.error("Erro ao alterar nome:", err);
+    res.status(500).json({ error: "Erro interno ao alterar o nome." });
+  }
 });
 
 router.delete("/usuarios/:id", superAdminMiddleware, async (req, res) => {
